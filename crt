@@ -545,6 +545,12 @@ parse_memory() {
     esac
 }
 
+# valid_size SIZE — digits with an optional K/M/G suffix, same grammar as
+# parse_memory. Used to reject a tmpfs size before it reaches mount.
+valid_size() {
+    [[ "$1" =~ ^[0-9]+[KkMmGg]?$ ]]
+}
+
 read_config() {
     local config_file="$1"
     config_image=""
@@ -555,6 +561,8 @@ read_config() {
     config_net=""
     config_home=""
     config_tmp=""
+    config_tmpsize=""
+    config_shmsize=""
     config_envclean=""
     config_root=""
     config_packages=()
@@ -581,6 +589,8 @@ read_config() {
             net)       config_net="$val" ;;
             home)      config_home="$val" ;;
             tmp)       config_tmp="$val" ;;
+            tmp-size)  config_tmpsize="$val" ;;
+            shm-size)  config_shmsize="$val" ;;
             env-clean) config_envclean="$val" ;;
             root)      config_root="$val" ;;
             packages)  read -ra _pkgs <<< "$val"; config_packages+=("${_pkgs[@]}") ;;
@@ -647,6 +657,12 @@ apply_cgroup() {
         if [ -n "$mem_bytes" ]; then
             echo "$mem_bytes" > "$cg/memory.max" \
                 || echo "Warning: failed to set memory limit to $memory" >&2
+            # Bound swap by the memory limit so memory.max covers total usage;
+            # absent on kernels/cgroups without swap accounting, so check first.
+            if [ -e "$cg/memory.swap.max" ]; then
+                echo 0 > "$cg/memory.swap.max" \
+                    || echo "Warning: failed to bound swap (memory.swap.max)" >&2
+            fi
         fi
     fi
 
@@ -738,7 +754,7 @@ cmd_create() {
         echo "Usage: crt create <name> [image|config-file]"
         echo "  no second arg:   bootstrap Void Linux via xbps"
         echo "  image reference: pull from OCI registry (e.g. ubuntu:22.04)"
-        echo "  config file:     read directives from file (image, packages, mount, env, memory, cpus, net, home, tmp, env-clean, root)"
+        echo "  config file:     read directives from file (image, packages, mount, env, memory, cpus, net, home, tmp, tmp-size, shm-size, env-clean, root)"
         exit 1
     fi
 
@@ -769,6 +785,7 @@ cmd_create() {
     elif [ -f "$arg" ]; then
         local config_image="" config_memory="" config_cpus=""
         local config_net="" config_home="" config_tmp="" config_envclean="" config_root=""
+        local config_tmpsize="" config_shmsize=""
         local -a config_mounts=() config_envs=() config_packages=() config_keepfds=()
         read_config "$arg"
         if [ -z "$config_image" ] || [ "$config_image" = "void" ]; then
@@ -803,6 +820,7 @@ cmd_run() {
     local -a flag_mounts=() flag_envs=() flag_keepfds=()
     local flag_memory="" flag_cpus=""
     local flag_net="" flag_home="" flag_tmp="" flag_cleanenv="" flag_roroot=""
+    local flag_tmpsize="" flag_shmsize=""
 
     # Manual parser: original short flags (-v -e -m -c) plus long flags.
     # Value-taking short flags accept an attached (-vX) or separate (-v X) form.
@@ -825,6 +843,10 @@ cmd_run() {
                     flag_net="$2"; shift 2 ;;
             --tmp)  [ $# -ge 2 ] || { echo "Error: --tmp requires an argument" >&2; exit 1; }
                     flag_tmp="$2"; shift 2 ;;
+            --tmp-size) [ $# -ge 2 ] || { echo "Error: --tmp-size requires an argument" >&2; exit 1; }
+                    flag_tmpsize="$2"; shift 2 ;;
+            --shm-size) [ $# -ge 2 ] || { echo "Error: --shm-size requires an argument" >&2; exit 1; }
+                    flag_shmsize="$2"; shift 2 ;;
             --keep-fd)  [ $# -ge 2 ] || { echo "Error: --keep-fd requires an argument" >&2; exit 1; }
                     flag_keepfds+=("$2"); shift 2 ;;
             --no-home)   flag_home="no"; shift ;;
@@ -841,7 +863,8 @@ cmd_run() {
     if [ -z "$name" ]; then
         echo "Usage: crt run [-v h:c[:ro]] [-e NAME[=val]] [-m SIZE] [-c FLOAT]" >&2
         echo "               [--net none|host] [--no-home] [--tmp private|host]" >&2
-        echo "               [--clean-env] [--ro-root] <name> [cmd...]" >&2
+        echo "               [--tmp-size SIZE] [--shm-size SIZE] [--clean-env] [--ro-root]" >&2
+        echo "               <name> [cmd...]" >&2
         exit 1
     fi
     shift
@@ -896,6 +919,7 @@ cmd_run() {
     # Load stored config
     local config_image="" config_memory="" config_cpus=""
     local config_net="" config_home="" config_tmp="" config_envclean="" config_root=""
+    local config_tmpsize="" config_shmsize=""
     local -a config_mounts=() config_envs=() config_packages=() config_keepfds=()
     read_config "$stored_config"
 
@@ -908,6 +932,8 @@ cmd_run() {
     local net_mode="${flag_net:-${config_net:-host}}"
     local home_mode="${flag_home:-${config_home:-yes}}"
     local tmp_mode="${flag_tmp:-${config_tmp:-host}}"
+    local tmp_size="${flag_tmpsize:-$config_tmpsize}"
+    local shm_size="${flag_shmsize:-$config_shmsize}"
     local clean_mode="${flag_cleanenv:-${config_envclean:-no}}"
     local root_mode="${flag_roroot:-${config_root:-rw}}"
 
@@ -919,6 +945,17 @@ cmd_run() {
             exit 1
         fi
     done
+
+    # tmpfs sizes are passed to mount -o size=..., so validate their grammar
+    # before entering the namespace (a bad value never reaches mount).
+    if [ -n "$tmp_size" ] && ! valid_size "$tmp_size"; then
+        echo "Error: invalid tmp-size '$tmp_size' (use e.g. 256M, 1G)" >&2
+        exit 1
+    fi
+    if [ -n "$shm_size" ] && ! valid_size "$shm_size"; then
+        echo "Error: invalid shm-size '$shm_size' (use e.g. 64M)" >&2
+        exit 1
+    fi
 
     # Normalise modes to booleans passed into the namespace
     local no_home=0 private_tmp=0 net_none=0 ro_root=0 clean_env=0
@@ -1040,7 +1077,8 @@ cmd_run() {
             set +e
             rootfs=$1; userhome=$2; workdir=$3
             no_home=$4; private_tmp=$5; net_none=$6; ro_root=$7; clean_env=$8
-            hardened=$9; shift 9
+            tmp_size=$9; shm_size=${10}
+            hardened=${11}; shift 11
             crt_test=$1; binpath=$2; minpath=$3; minhome=$4; keepfds=$5; nmounts=$6; shift 6
 
             # Fixed, trusted PATH for every helper crt runs in here (mount, pivot_root,
@@ -1119,13 +1157,21 @@ RO
             done
             hreq mount -t devpts devpts "$rpts" -o newinstance,ptmxmode=0666,mode=0620
             ln -sfn pts/ptmx "$rdev/ptmx" 2>/dev/null || true
-            hreq mount -t tmpfs tmpfs "$rshm"
+            if [ -n "$shm_size" ]; then
+                hreq mount -t tmpfs tmpfs "$rshm" -o "size=$shm_size"
+            else
+                hreq mount -t tmpfs tmpfs "$rshm"
+            fi
 
             rc=$(safe_file "$retc/resolv.conf") || crt_die "setup /etc/resolv.conf"
             mount --bind /etc/resolv.conf "$rc" 2>/dev/null || true
 
             if [ "$private_tmp" = 1 ]; then
-                hreq mount -t tmpfs tmpfs "$rtmp"
+                if [ -n "$tmp_size" ]; then
+                    hreq mount -t tmpfs tmpfs "$rtmp" -o "size=$tmp_size"
+                else
+                    hreq mount -t tmpfs tmpfs "$rtmp"
+                fi
             else
                 hreq mount --bind /tmp "$rtmp"
             fi
@@ -1221,7 +1267,8 @@ RO
                 crt_die "pivot_root failed; refusing to run without isolation"
             fi
         ' -- "$rootfs" "$HOME" "$workdir" \
-            "$no_home" "$private_tmp" "$net_none" "$ro_root" "$clean_env" "$hardened" \
+            "$no_home" "$private_tmp" "$net_none" "$ro_root" "$clean_env" \
+            "$tmp_size" "$shm_size" "$hardened" \
             "$crt_test" "$crt_binpath" "$minpath" "$minhome" "$keepfds" \
             "${#all_mounts[@]}" "${all_mounts[@]}" \
             "${resolved_envs[@]}" "$@"
@@ -1822,6 +1869,8 @@ run options (flags override the stored config):
       --net none|host     Network: none = new net namespace, loopback only (default host)
       --no-home           Do not bind $HOME into the container
       --tmp private|host  /tmp: private tmpfs, or the host /tmp bind (default host)
+      --tmp-size SIZE     Size of the private /tmp tmpfs (e.g. 256M); needs --tmp private
+      --shm-size SIZE     Size of the private /dev/shm tmpfs (e.g. 64M)
       --clean-env         Start from an empty env plus a minimal PATH and HOME
       --ro-root           Mount the rootfs read-only
       --keep-fd N         Keep fd N open in the command (repeatable)

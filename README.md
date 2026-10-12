@@ -196,11 +196,13 @@ Short flags (`-v -e -m -c`) accept an attached (`-v/x:/y`) or separate (`-v /x:/
 |---|---|
 | `-v`, `--volume` `/host:/container[:ro]` | Bind mount; `:ro` makes it read-only (verified, submounts included) |
 | `-e`, `--env` `NAME[=val]` | Set env var; `NAME` with no `=` passes the caller's current value through |
-| `-m`, `--memory` `SIZE` | Memory limit override (e.g. `256M`) |
+| `-m`, `--memory` `SIZE` | Memory limit override (e.g. `256M`); swap is bounded by the same limit |
 | `-c`, `--cpus` `FLOAT` | CPU limit override (e.g. `1.5`) |
 | `--net none\|host` | `none` = new network namespace, loopback only; default `host` shares the host stack |
 | `--no-home` | Do not bind `$HOME` into the container |
 | `--tmp private\|host` | `private` = fresh tmpfs on `/tmp`; default `host` binds the host `/tmp` |
+| `--tmp-size` `SIZE` | Size of the private `/tmp` tmpfs (e.g. `256M`); takes effect with `--tmp private` |
+| `--shm-size` `SIZE` | Size of the private `/dev/shm` tmpfs (e.g. `64M`) |
 | `--clean-env` | Start from an empty environment plus a minimal `PATH` and `HOME=/tmp`, then apply `-e` entries |
 | `--ro-root` | Mount the rootfs itself read-only |
 | `--keep-fd N` | Keep file descriptor `N` open in the command (repeatable); otherwise fds above stderr are closed |
@@ -329,6 +331,8 @@ cpus      2
 net       none
 home      no
 tmp       private
+tmp-size  256M
+shm-size  64M
 env-clean yes
 root      ro
 ```
@@ -347,11 +351,13 @@ The file is copied verbatim to `$CRT_HOME/.config/myenv` and used as the source 
 | `packages` | yes | Space-separated xbps packages installed after `base-minimal` (create time, Void only) |
 | `mount` | yes | `hostpath:containerpath[:ro]` bind mount |
 | `env` | yes | `NAME=val`, or `NAME` alone to pass the caller's value through |
-| `memory` | no | Memory limit: `512M`, `2G`, etc. |
+| `memory` | no | Memory limit: `512M`, `2G`, etc.; swap is bounded by the same limit |
 | `cpus` | no | CPU limit as a float: `2`, `0.5` |
 | `net` | no | `none` for a private network namespace, or `host` (default) |
 | `home` | no | `no` to skip the `$HOME` bind (default binds it) |
 | `tmp` | no | `private` for a tmpfs `/tmp`, or `host` (default) |
+| `tmp-size` | no | Size of the private `/tmp` tmpfs (e.g. `256M`); takes effect with `tmp private` |
+| `shm-size` | no | Size of the private `/dev/shm` tmpfs (e.g. `64M`) |
 | `env-clean` | no | `yes` to start from a clean minimal environment |
 | `root` | no | `ro` to mount the rootfs read-only (default `rw`) |
 | `keep-fd` | yes | Space-separated fd numbers to keep open in the command |
@@ -475,9 +481,9 @@ and `CRT_TEST_EUID`, which stands in for the effective uid, so `install`,
 `setup` and `doctor` run against a fake host. The suite keeps `CRT_HOME` under `/var/tmp`, and a `crt_run` helper
 re-marks the mock rootfs pristine before each run (standing in for `crt
 create`). This lets the full `cmd_create` and `cmd_run` code paths run without
-root, namespaces, network, or xbps. 210 tests cover `parse_memory`,
+root, namespaces, network, or xbps. 220 tests cover `parse_memory`,
 `read_config` (including the
-`net`/`home`/`tmp`/`env-clean`/`root`/`packages`/`keep-fd` directives),
+`net`/`home`/`tmp`/`tmp-size`/`shm-size`/`env-clean`/`root`/`packages`/`keep-fd` directives),
 `write_config`, `parse_image_ref`, all three `create` dispatch paths (with the
 `xbps-install -S` / key-copy / `/dev/null`-stdin path), OCI digest checks on
 download and cache reuse, OCI layer containment against crafted layers

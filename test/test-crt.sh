@@ -561,6 +561,7 @@ read_cfg_field() {
 $(awk '/^read_config\(\)/,/^\}/' "$CRT")
 config_image='' config_memory='' config_cpus=''
 config_net='' config_home='' config_tmp='' config_envclean='' config_root=''
+config_tmpsize='' config_shmsize=''
 config_mounts=() config_envs=() config_packages=() config_keepfds=()
 read_config '$CONF'
 $expr
@@ -586,6 +587,14 @@ CompareArgs "$(read_cfg_field 'env-clean yes
 Test "read_config: root directive"
 CompareArgs "$(read_cfg_field 'root ro
 ' 'echo "$config_root"')" "ro"
+
+Test "read_config: tmp-size directive"
+CompareArgs "$(read_cfg_field 'tmp-size 256m
+' 'echo "$config_tmpsize"')" "256m"
+
+Test "read_config: shm-size directive"
+CompareArgs "$(read_cfg_field 'shm-size 64m
+' 'echo "$config_shmsize"')" "64m"
 
 Test "read_config: packages single"
 CompareArgs "$(read_cfg_field 'packages nodejs
@@ -645,6 +654,30 @@ log=$(run_logged --tmp private isoenv true)
 if echo "$log" | grep -q -- "^mount -t tmpfs tmpfs .*/tmp" && \
    ! echo "$log" | grep -q -- "^mount --bind /tmp "; then Pass; else Fail; fi
 
+Test "run: config tmp private + tmp-size sizes the private /tmp tmpfs"
+printf 'tmp private\ntmp-size 256m\n' > "$(conf isoenv)"
+log=$(run_logged isoenv true)
+printf '' > "$(conf isoenv)"
+if echo "$log" | grep -q -- "^mount -t tmpfs tmpfs .*/tmp -o size=256m"; then Pass; else Fail; fi
+
+Test "run: shm-size from config sizes the /dev/shm tmpfs"
+printf 'shm-size 64m\n' > "$(conf isoenv)"
+log=$(run_logged isoenv true)
+printf '' > "$(conf isoenv)"
+if echo "$log" | grep -q -- "^mount -t tmpfs tmpfs .*/dev/shm -o size=64m"; then Pass; else Fail; fi
+
+Test "run: --tmp-size overrides the config tmp-size"
+printf 'tmp private\ntmp-size 256m\n' > "$(conf isoenv)"
+log=$(run_logged --tmp-size 128m isoenv true)
+printf '' > "$(conf isoenv)"
+if echo "$log" | grep -q -- "^mount -t tmpfs tmpfs .*/tmp -o size=128m"; then Pass; else Fail; fi
+
+Test "run: --shm-size overrides the config shm-size"
+printf 'shm-size 64m\n' > "$(conf isoenv)"
+log=$(run_logged --shm-size 32m isoenv true)
+printf '' > "$(conf isoenv)"
+if echo "$log" | grep -q -- "^mount -t tmpfs tmpfs .*/dev/shm -o size=32m"; then Pass; else Fail; fi
+
 Test "run: -v host:container:ro triggers a read-only remount"
 tmpsrc=$(mktemp -d)
 if run_logged -v "$tmpsrc:/data:ro" isoenv true | grep -q -- "^mount -o remount,bind,ro"; then Pass; else Fail; fi
@@ -665,6 +698,20 @@ if echo "$err" | grep -q "invalid net mode"; then Pass; else Fail; fi
 Test "run: invalid --tmp value is rejected"
 err=$(crt_run --tmp bogus isoenv true 2>&1 || true)
 if echo "$err" | grep -q "invalid tmp mode"; then Pass; else Fail; fi
+
+Test "run: invalid --tmp-size is rejected"
+err=$(crt_run --tmp-size abc isoenv true 2>&1); rc=$?
+if [ "$rc" -ne 0 ] && echo "$err" | grep -q "invalid tmp-size"; then Pass; else Fail; fi
+
+Test "run: invalid --shm-size is rejected"
+err=$(crt_run --shm-size abc isoenv true 2>&1); rc=$?
+if [ "$rc" -ne 0 ] && echo "$err" | grep -q "invalid shm-size"; then Pass; else Fail; fi
+
+Test "run: invalid tmp-size from a config is rejected"
+printf 'tmp-size abc\n' > "$(conf isoenv)"
+err=$(crt_run isoenv true 2>&1); rc=$?
+printf '' > "$(conf isoenv)"
+if [ "$rc" -ne 0 ] && echo "$err" | grep -q "invalid tmp-size"; then Pass; else Fail; fi
 
 Test "run: long --env flag works"
 result=$(crt_run --env SHADE=green isoenv printenv SHADE 2>/dev/null)
@@ -1218,6 +1265,22 @@ Test "run: a limited run's cgroup is crt-<pid> directly under user-<uid>"
 CRT_TEST_SYSROOT="$DSYS" crt_run -m 256M isoenv true >/dev/null 2>&1
 runcg=$(find "$UCG" -mindepth 1 -maxdepth 1 -type d -name 'crt-*' | head -1)
 if [ -n "$runcg" ] && [ "$(cat "$runcg/memory.max")" = 268435456 ]; then Pass; else Fail; fi
+
+Test "apply_cgroup: memory.max is set and memory.swap.max is pinned to 0"
+cgsys=$(mktemp -d -p /var/tmp crt-cgsys.XXXXXX)
+mkdir -p "$cgsys/sys/fs/cgroup/user-$(id -u)"
+printf 'cpu memory\n' > "$cgsys/sys/fs/cgroup/cgroup.controllers"
+result=$(bash -c "
+$(awk '/^parse_memory\(\)/,/^\}/' "$CRT")
+$(awk '/^apply_cgroup\(\)/,/^\}/' "$CRT")
+cg=\"$cgsys/sys/fs/cgroup/user-\$(id -u)/crt-\$\$\"
+mkdir -p \"\$cg\"; : > \"\$cg/memory.swap.max\"
+export CRT_SYSROOT=\"$cgsys\"
+apply_cgroup 256M \"\"
+printf '%s %s' \"\$(cat \"\$cg/memory.max\")\" \"\$(cat \"\$cg/memory.swap.max\")\"
+")
+CompareArgs "$result" "268435456 0"
+rm -rf "$cgsys"
 
 # ── crt home ──────────────────────────────────────────────────────────────────
 echo "# crt home"
