@@ -1058,7 +1058,7 @@ env -u CRT_HOME -u CRT_BIN CRT_TEST_SYSROOT="$SYSR" "$CRT" export lenv ltool >/d
 if [ -x "$LAYOUT/home/$ME/bin/ltool" ]; then Pass; else Fail; fi
 
 Test "resolve: without the layout dir CRT_HOME falls back to /home/crt"
-rm -rf "$LAYOUT/home/$ME"
+rm -rf "${LAYOUT:?}/home/$ME"
 CompareArgs "$(resolved_home)" "/home/crt"
 
 Test "resolve: CRT_TEST_SYSROOT is ignored outside test mode"
@@ -1293,7 +1293,7 @@ mkdir -p "$LAYOUT/home/$ME"
 CompareArgs "$(env -u CRT_HOME CRT_TEST_SYSROOT="$SYSR" "$CRT" home)" "$LAYOUT/home/$ME"
 
 Test "home: falls back to /home/crt and exits 0"
-rm -rf "$LAYOUT/home/$ME"
+rm -rf "${LAYOUT:?}/home/$ME"
 out=$(env -u CRT_HOME CRT_TEST_SYSROOT="$SYSR" "$CRT" home); rc=$?
 if [ "$rc" = 0 ] && [ "$out" = /home/crt ]; then Pass; else Fail; fi
 

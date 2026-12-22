@@ -25,7 +25,7 @@ EOF
       -k)   KeepTest=1	;;
       -e)   ExitOnFail=1	;;
       -x)	SetMinusX=1	;;
-      *)    Select=$1;;
+      *)    ;;
     esac
     shift 
 done
@@ -43,7 +43,7 @@ Test() {
     Title=$1; shift
     TestsRun=`expr $TestsRun + 1`
 
-    printf "%6d	%-52s" 	$TestsRun "$Title" 1>&2
+    printf "%6d	%-52s" 	"$TestsRun" "$Title" 1>&2
 
     Start=`clock`
     if [ "$SetMinusX" = 1 ] ; then
@@ -56,14 +56,14 @@ Clock() {
 }
 
 TestCleanUp() {
-    Now=`clock`; Elapse=`calc $Now - $Start`
+    Now=`clock`; Elapse=`calc "$Now" - "$Start"`
 
-    if [ $1 = $Expect ] ; then Result=Pass ; TestsPassed=`expr $TestsPassed + 1`
+    if [ "$1" = "$Expect" ] ; then Result=Pass ; TestsPassed=`expr $TestsPassed + 1`
     else                       Result=Fail ; TestsFailed=`expr $TestsFailed + 1`
     fi
-    printf "	$Result	%7.3f\n" $Elapse 1>&2
+    printf "	$Result	%7.3f\n" "$Elapse" 1>&2
 
-    if [ $Result = Fail -a $ExitOnFail = 1 ] ; then
+    if [ $Result = Fail ] && [ $ExitOnFail = 1 ] ; then
 	exit 1
     fi
 }
