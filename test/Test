@@ -130,5 +130,5 @@ TestDone() {
     echo
     echo "Failed $TestsFailed"
     echo "Passed $TestsPassed of $TestsRun tests run."
-    exit 0
+    exit $((TestsFailed > 0))
 }
