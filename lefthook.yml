@@ -1,0 +1,18 @@
+remotes:
+  - git_url: /home/john/src/org-hooks
+    ref: main
+    refetch: true
+    configs:
+      - lefthook-common.yml
+      - profiles/sh.yml
+
+rc: ./lefthook-rc.sh
+
+pre-commit:
+  commands:
+    crt-test:
+      glob: ["crt", "test/**"]
+      run: bash test/test-crt.sh
+    crt-isolation:
+      glob: ["crt", "test/**"]
+      run: bash test/test-isolation.sh

@@ -450,6 +450,13 @@ bash test/test-isolation.sh   # real namespaces; skips if userns is unavailable
 sudo bash test/test-cgroup.sh [user]   # real cgroups; skips unless root
 ```
 
+A commit that stages `crt` or a file under `test/` runs the first two suites.
+Every commit checks its staged shell scripts for syntax and shellcheck
+findings, and all its files for secrets, size, conflict markers and
+whitespace. The hooks come from org-hooks through `lefthook.yml`. They need
+`lefthook`, `gitleaks` and `shellcheck` on PATH and `lefthook install` run once
+in the clone. `test/test-cgroup.sh` needs root, so run it by hand.
+
 `test/test-cgroup.sh` runs `crt cgroup-exec` for a real non-root user
 (default `$SUDO_USER`): the command lands in `user-<uid>/<leaf>`, both are
 owned by the user with memory enabled below `user-<uid>`, and `crt doctor

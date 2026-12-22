@@ -52,17 +52,17 @@ After creation, a config file is always written to `$CRT_HOME/.config/<name>` (o
 No build step.
 
 ```bash
-# Verify script syntax
-bash -n crt
-
-# Run with ShellCheck if available
-shellcheck crt
-
 # Run the test suite
 bash test/test-crt.sh
+
+# Run the commit gate's shell checks on one file
+~/src/org-hooks/scripts/check-shell.sh syntax crt
+~/src/org-hooks/scripts/check-shell.sh lint crt
 ```
 
-`test/test-crt.sh` (210 tests) uses PATH-based mocks in `test/mocks/` that shadow `unshare`, `pivot_root`, `chroot`, `mount`, `curl`, `xbps-install`, `chown`, `getent`, and `sv`, letting the full create, run, install, setup and doctor code paths execute without root, namespaces, network, or xbps. It sets `CRT_TEST_MODE` to its own `test/mocks` directory; crt enables test mode only for that exact directory (carrying `.crt-mocks`), and then lets `cmd_run` fall back to `chroot` and skip read-only verification, and honors `CRT_TEST_SYSROOT` (a fake `/` for `/data/crt`, `/usr/local/bin`, `/sys/fs/cgroup`, `/etc`, `/var/service`) and `CRT_TEST_EUID` (fake root check). Real runs never set it. `unshare`, `mount`, `chown` and `sv` log their args to `$CRT_MOCK_LOG` when set, so tests can assert the generated calls; `getent passwd` reads `$CRT_MOCK_PASSWD`.
+The commit gate (`lefthook.yml`, run by lefthook with the shared profiles of org-hooks) checks the staged files for secrets, large files, conflict markers and whitespace, and the staged shell scripts for syntax and shellcheck findings (`profiles/sh.yml`; org-hooks' `docs/user-manual.md` lists what blocks). When `crt` or a file under `test/` is staged it also runs `test/test-crt.sh` and `test/test-isolation.sh`, in parallel. `test/test-cgroup.sh` needs root and is not in the gate. A clone needs `lefthook install` once. A wrong shellcheck finding gets a `# shellcheck disable=SCnnnn` line with the reason.
+
+`test/test-crt.sh` (220 tests) uses PATH-based mocks in `test/mocks/` that shadow `unshare`, `pivot_root`, `chroot`, `mount`, `curl`, `xbps-install`, `chown`, `getent`, and `sv`, letting the full create, run, install, setup and doctor code paths execute without root, namespaces, network, or xbps. It sets `CRT_TEST_MODE` to its own `test/mocks` directory; crt enables test mode only for that exact directory (carrying `.crt-mocks`), and then lets `cmd_run` fall back to `chroot` and skip read-only verification, and honors `CRT_TEST_SYSROOT` (a fake `/` for `/data/crt`, `/usr/local/bin`, `/sys/fs/cgroup`, `/etc`, `/var/service`) and `CRT_TEST_EUID` (fake root check). Real runs never set it. `unshare`, `mount`, `chown` and `sv` log their args to `$CRT_MOCK_LOG` when set, so tests can assert the generated calls; `getent passwd` reads `$CRT_MOCK_PASSWD`.
 
 `test/test-cgroup.sh` (5 checks, `sudo bash test/test-cgroup.sh [user]`) exercises `cgroup-exec` and `doctor --limits` against the real cgroup tree for a non-root user; it skips unless root.
 
